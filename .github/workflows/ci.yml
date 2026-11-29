@@ -1,0 +1,22 @@
+name: ci
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  run-all:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -r requirements.txt pytest
+      - name: dataset tests
+        run: pytest -q tests
+      - name: "01-rdd (Scala; exits non-zero if any self-check fails)"
+        run: N=200000 bash 01-rdd/run.sh
+      - name: 02-dataframe
+        run: BENCH_ROWS=0 python 02-dataframe/sales.py
+      - name: 03-mllib (small grids)
+        run: python 03-mllib/diabetes.py --fast
