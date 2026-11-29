@@ -13,7 +13,7 @@ Outputs: [`out/output.txt`](out/output.txt) (full log), [`out/metrics.json`](out
 
 ## dataset
 
-**Pima Indians Diabetes Database** (National Institute of Diabetes and Digestive and Kidney Diseases; [Kaggle / UCI ML](https://www.kaggle.com/datasets/uciml/pima-indians-diabetes-database)). It has 768 female patients of Pima heritage aged 21 or older, 8 clinical features, and a binary `Outcome`. 268 patients (34.9%) are diabetic.
+**Pima Indians Diabetes Database** (National Institute of Diabetes and Digestive and Kidney Diseases; originally published in the UCI Machine Learning Repository). The file was downloaded from [this public mirror](https://raw.githubusercontent.com/jbrownlee/Datasets/master/pima-indians-diabetes.data.csv) (headerless CSV); `data/diabetes.csv` is the same 768 rows with column names added. It has 768 female patients of Pima heritage aged 21 or older, 8 clinical features, and a binary `Outcome`. 268 patients (34.9%) are diabetic.
 
 ## methodology
 
