@@ -61,7 +61,7 @@ Put `HOLD=120` in front of any of these to keep the Spark UI at http://localhost
 |---|---|---|
 | 1 | `01-rdd/data/students.csv` | created for this assignment: the 16 `Student` objects the brief asks for, also exported as CSV ([raw](https://raw.githubusercontent.com/riteshroshann/nanospark/main/01-rdd/data/students.csv)) |
 | 2 | `02-dataframe/data/sales.csv` | created for this assignment with `gen_sales.py` (seed 1337), with exactly the 7 attributes the brief specifies ([raw](https://raw.githubusercontent.com/riteshroshann/nanospark/main/02-dataframe/data/sales.csv)) |
-| 3 | `03-mllib/data/diabetes.csv` | **Pima Indians Diabetes Database**, National Institute of Diabetes and Digestive and Kidney Diseases, via [Kaggle (UCI ML)](https://www.kaggle.com/datasets/uciml/pima-indians-diabetes-database) |
+| 3 | `03-mllib/data/diabetes.csv` | **Pima Indians Diabetes Database** (National Institute of Diabetes and Digestive and Kidney Diseases; originally in the UCI ML repository). Downloaded from [this public mirror](https://raw.githubusercontent.com/jbrownlee/Datasets/master/pima-indians-diabetes.data.csv), with the header row added |
 
 ## license
 
