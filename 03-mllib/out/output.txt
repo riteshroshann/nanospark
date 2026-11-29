@@ -1,0 +1,127 @@
+
+=== 1-2. load dataset into a DataFrame ====================================
+root
+ |-- Pregnancies: integer (nullable = true)
+ |-- Glucose: integer (nullable = true)
+ |-- BloodPressure: integer (nullable = true)
+ |-- SkinThickness: integer (nullable = true)
+ |-- Insulin: integer (nullable = true)
+ |-- BMI: double (nullable = true)
+ |-- DiabetesPedigreeFunction: double (nullable = true)
+ |-- Age: integer (nullable = true)
+ |-- Outcome: integer (nullable = true)
+
+rows = 768
++-------+-----+
+|Outcome|count|
++-------+-----+
+|      0|  500|
+|      1|  268|
++-------+-----+
+
+
+=== 3a. missing / invalid values ==========================================
++-------+-------------+-------------+-------+---+
+|Glucose|BloodPressure|SkinThickness|Insulin|BMI|
++-------+-------------+-------------+-------+---+
+|      5|           35|          227|    374| 11|
++-------+-------------+-------------+-------+---+
+
++-----------+-------+-------------+-------------+-------+---+------------------------+---+-------+
+|Pregnancies|Glucose|BloodPressure|SkinThickness|Insulin|BMI|DiabetesPedigreeFunction|Age|Outcome|
++-----------+-------+-------------+-------------+-------+---+------------------------+---+-------+
+|          0|      0|            0|            0|      0|  0|                       0|  0|      0|
++-----------+-------+-------------+-------------+-------+---+------------------------+---+-------+
+
+
+=== 3b. handle missing values =============================================
+zeros -> null; an Imputer(strategy='median') inside the pipeline fills them.
+(median is fit on the training split only, so no test-set leakage)
+
+=== 3c. features and target ===============================================
+features (8): ['Pregnancies', 'Glucose', 'BloodPressure', 'SkinThickness', 'Insulin', 'BMI', 'DiabetesPedigreeFunction', 'Age']
+target: Outcome (1 = diabetic, 0 = not)
+MLlib format = one Vector column 'features' + a double 'label' column (built by the pipeline below)
+
+=== 6. train / test split (80/20, stratified-ish via seed) ================
+train = 645, test = 123
+
+=== 4-5. pipeline + three classifiers =====================================
+  Imputer -> VectorAssembler -> StandardScaler -> LogisticRegression
+  Imputer -> VectorAssembler -> StandardScaler -> DecisionTreeClassifier
+  Imputer -> VectorAssembler -> StandardScaler -> RandomForestClassifier
+
+=== 7-8. train and evaluate ===============================================
+
+LogisticRegression  (trained in 4.9s)  confusion matrix on test:
++-----+------+------+
+|label|pred_0|pred_1|
++-----+------+------+
+|  0.0|    73|     7|
+|  1.0|    18|    25|
++-----+------+------+
+
+
+DecisionTreeClassifier  (trained in 2.2s)  confusion matrix on test:
++-----+------+------+
+|label|pred_0|pred_1|
++-----+------+------+
+|  0.0|    65|    15|
+|  1.0|     9|    34|
++-----+------+------+
+
+
+RandomForestClassifier  (trained in 5.8s)  confusion matrix on test:
++-----+------+------+
+|label|pred_0|pred_1|
++-----+------+------+
+|  0.0|    69|    11|
+|  1.0|    17|    26|
++-----+------+------+
+
+
+=== performance comparison (test set, positive class = diabetic) ==========
+| Model                   | Accuracy | Precision | Recall |     F1 |    AUC |
+|-------------------------|----------|-----------|--------|--------|--------|
+| LogisticRegression      |   0.7967 |    0.7812 | 0.5814 | 0.6667 | 0.8640 |
+| DecisionTreeClassifier  |   0.8049 |    0.6939 | 0.7907 | 0.7391 | 0.8265 |
+| RandomForestClassifier  |   0.7724 |    0.7027 | 0.6047 | 0.6500 | 0.8430 |
+
+=== 9. best model =========================================================
+best by F1 (tie-break AUC): DecisionTreeClassifier  F1=0.7391  AUC=0.8265
+F1 is the headline metric: the classes are imbalanced (~35% diabetic) and a
+missed diabetic (false negative) matters, so accuracy alone would flatter the models.
+
+random forest feature importances:
+  Glucose                   0.289  #################
+  BMI                       0.160  #########
+  Age                       0.148  ########
+  DiabetesPedigreeFunction  0.110  ######
+  Pregnancies               0.094  #####
+  Insulin                   0.068  ####
+  BloodPressure             0.067  ###
+  SkinThickness             0.065  ###
+
+=== 10. predictions for new patient records ===============================
++---------+-------+----+----+-----------+------------+
+|PatientID|Glucose|BMI |Age |P(diabetic)|Prediction  |
++---------+-------+----+----+-----------+------------+
+|P-001    |89.0   |28.1|21.0|0.009      |Not diabetic|
+|P-002    |168.0  |38.2|40.0|0.87       |Diabetic    |
+|P-003    |120.0  |31.5|33.0|0.6        |Diabetic    |
+|P-004    |183.0  |23.3|52.0|0.765      |Diabetic    |
+|P-005    |102.0  |22.4|24.0|0.009      |Not diabetic|
++---------+-------+----+----+-----------+------------+
+
+
+=== 11. how MLlib scales ==================================================
+
+- the data is a DataFrame split into 4 partitions; every stage runs per-partition on executors.
+- Imputer / StandardScaler fit = one distributed aggregation pass (median via approxQuantile, mean/std via treeAggregate).
+- LogisticRegression: each iteration, executors compute gradients on their partitions, the driver
+  sums them (treeAggregate) and updates weights (L-BFGS). Data never moves to the driver.
+- Decision trees / random forests: features are binned, executors build per-partition histograms
+  of label stats for candidate splits, the driver picks the best split; RF trains trees in parallel.
+- the Pipeline object is just the recipe: same code runs on local[4] here or on a 100-node
+  YARN/Kubernetes cluster by changing --master.
+
