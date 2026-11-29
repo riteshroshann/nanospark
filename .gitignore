@@ -1,0 +1,8 @@
+target/
+__pycache__/
+*.pyc
+spark-warehouse/
+metastore_db/
+derby.log
+.idea/
+.DS_Store
