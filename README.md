@@ -29,7 +29,7 @@ All you need is Java 17+ and Python 3.9+. The PySpark wheel includes Spark, Scal
 ```bash
 pip install -r requirements.txt
 
-cd 01-rdd && ./run.sh              # Scala, compiles + spark-submits
+cd 01-rdd && bash run.sh           # Scala, compiles + spark-submits
 cd 02-dataframe && python sales.py
 cd 03-mllib && python diabetes.py
 ```
