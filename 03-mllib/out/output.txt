@@ -1,3 +1,7 @@
+26/11/29 19:01:10 WARN Utils: Your hostname, vm resolves to a loopback address: 127.0.0.1; using 192.0.2.2 instead (on interface eth0)
+26/11/29 19:01:10 WARN Utils: Set SPARK_LOCAL_IP if you need to bind to another address
+Setting default log level to "WARN".
+26/11/29 19:01:10 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
 
 === 1-2. load dataset into a DataFrame ====================================
 root
@@ -19,109 +23,128 @@ rows = 768
 |      1|  268|
 +-------+-----+
 
++-------+------------------+-----------------+------------------+------------------+------------------+------------------+------------------------+------------------+------------------+
+|summary|Pregnancies       |Glucose          |BloodPressure     |SkinThickness     |Insulin           |BMI               |DiabetesPedigreeFunction|Age               |Outcome           |
++-------+------------------+-----------------+------------------+------------------+------------------+------------------+------------------------+------------------+------------------+
+|count  |768               |768              |768               |768               |768               |768               |768                     |768               |768               |
+|mean   |3.8450520833333335|120.89453125     |69.10546875       |20.536458333333332|79.79947916666667 |31.992578124999977|0.4718763020833327      |33.240885416666664|0.3489583333333333|
+|stddev |3.36957806269887  |31.97261819513622|19.355807170644777|15.952217567727642|115.24400235133803|7.884160320375441 |0.331328595012775       |11.760231540678689|0.476951377242799 |
+|min    |0                 |0                |0                 |0                 |0                 |0.0               |0.078                   |21                |0                 |
+|max    |17                |199              |122               |99                |846               |67.1              |2.42                    |81                |1                 |
++-------+------------------+-----------------+------------------+------------------+------------------+------------------+------------------------+------------------+------------------+
+
 
 === 3a. missing / invalid values ==========================================
-+-------+-------------+-------------+-------+---+
-|Glucose|BloodPressure|SkinThickness|Insulin|BMI|
-+-------+-------------+-------------+-------+---+
-|      5|           35|          227|    374| 11|
-+-------+-------------+-------------+-------+---+
-
-+-----------+-------+-------------+-------------+-------+---+------------------------+---+-------+
-|Pregnancies|Glucose|BloodPressure|SkinThickness|Insulin|BMI|DiabetesPedigreeFunction|Age|Outcome|
-+-----------+-------+-------------+-------------+-------+---+------------------------+---+-------+
-|          0|      0|            0|            0|      0|  0|                       0|  0|      0|
-+-----------+-------+-------------+-------------+-------+---+------------------------+---+-------+
-
+  Glucose            5 zeros  (  0.7%)
+  BloodPressure     35 zeros  (  4.6%)
+  SkinThickness    227 zeros  ( 29.6%)
+  Insulin          374 zeros  ( 48.7%)
+  BMI               11 zeros  (  1.4%)
+  true nulls in file: 0
 
 === 3b. handle missing values =============================================
-zeros -> null; an Imputer(strategy='median') inside the pipeline fills them.
-(median is fit on the training split only, so no test-set leakage)
+zeros -> null. Imputer(strategy='median') inside the pipeline fills them,
+so medians are learned from training folds only (no leakage into validation/test).
+Insulin is 49% missing: imputing is a judgment call; the RF importances below show
+the model leans on it little, so the choice does not drive the results.
 
-=== 3c. features and target ===============================================
+=== 3c. features and target -> MLlib format ===============================
 features (8): ['Pregnancies', 'Glucose', 'BloodPressure', 'SkinThickness', 'Insulin', 'BMI', 'DiabetesPedigreeFunction', 'Age']
-target: Outcome (1 = diabetic, 0 = not)
-MLlib format = one Vector column 'features' + a double 'label' column (built by the pipeline below)
+target:   Outcome -> label (1.0 = diabetic)
+MLlib wants one Vector column 'features' + a double 'label'; VectorAssembler builds it.
 
-=== 6. train / test split (80/20, stratified-ish via seed) ================
-train = 645, test = 123
+=== 6. stratified train / test split (80/20) ==============================
+  train n=645  positives=222  (34.4%)
+  test  n=123  positives=46   (37.4%)
 
-=== 4-5. pipeline + three classifiers =====================================
-  Imputer -> VectorAssembler -> StandardScaler -> LogisticRegression
-  Imputer -> VectorAssembler -> StandardScaler -> DecisionTreeClassifier
-  Imputer -> VectorAssembler -> StandardScaler -> RandomForestClassifier
+=== 4-5. pipeline + three classifiers, each tuned by 5-fold CV ============
+  LogisticRegression   Imputer -> VectorAssembler -> StandardScaler -> LogisticRegression  (9 configs x 5 folds = 45 fits)
+  DecisionTree         Imputer -> VectorAssembler -> StandardScaler -> DecisionTreeClassifier  (12 configs x 5 folds = 60 fits)
+  RandomForest         Imputer -> VectorAssembler -> StandardScaler -> RandomForestClassifier  (12 configs x 5 folds = 60 fits)
 
-=== 7-8. train and evaluate ===============================================
+=== 7. train (cross-validated model selection on train only) ==============
+  LogisticRegression   CV AUC = 0.8456 +/- 0.0295   best {'regParam': 0.01, 'elasticNetParam': 1.0}   (47s)
+  DecisionTree         CV AUC = 0.7114 +/- 0.0696   best {'maxDepth': 4, 'minInstancesPerNode': 10}   (44s)
+  RandomForest         CV AUC = 0.8488 +/- 0.0224   best {'numTrees': 100, 'maxDepth': 6, 'featureSubsetStrategy': 'sqrt'}   (106s)
 
-LogisticRegression  (trained in 4.9s)  confusion matrix on test:
-+-----+------+------+
-|label|pred_0|pred_1|
-+-----+------+------+
-|  0.0|    73|     7|
-|  1.0|    18|    25|
-+-----+------+------+
+=== 7b. pick a decision threshold on out-of-fold predictions ==============
+  LogisticRegression   threshold = 0.26   (out-of-fold F1 = 0.6740)
+  DecisionTree         threshold = 0.38   (out-of-fold F1 = 0.6530)
+  RandomForest         threshold = 0.39   (out-of-fold F1 = 0.6860)
 
+=== 8. evaluate on the held-out test set (touched once) ===================
+test n = 123, positive rate = 37.4%   (majority-class baseline: accuracy 0.6260, recall 0, F1 0)
 
-DecisionTreeClassifier  (trained in 2.2s)  confusion matrix on test:
-+-----+------+------+
-|label|pred_0|pred_1|
-+-----+------+------+
-|  0.0|    65|    15|
-|  1.0|     9|    34|
-+-----+------+------+
+| Model              | thr  | Accuracy | Precision | Recall |     F1 |     F1 95% CI | ROC AUC |    AUC 95% CI |
+|--------------------|------|----------|-----------|--------|--------|---------------|---------|---------------|
+| LogisticRegression | 0.26 |   0.7317 |    0.6000 | 0.8478 | 0.7027 | 0.598-0.793 |  0.8055 | 0.716-0.881 |
+| DecisionTree       | 0.38 |   0.7073 |    0.5962 | 0.6739 | 0.6327 | 0.512-0.739 |  0.7396 | 0.649-0.825 |
+| RandomForest       | 0.39 |   0.7642 |    0.6545 | 0.7826 | 0.7129 | 0.600-0.804 |  0.8247 | 0.746-0.893 |
 
+same models at the default 0.5 threshold (for comparison):
+  LogisticRegression  acc 0.7236  prec 0.6765  rec 0.5000  F1 0.5750
+  DecisionTree        acc 0.7073  prec 0.5962  rec 0.6739  F1 0.6327
+  RandomForest        acc 0.7073  prec 0.6316  rec 0.5217  F1 0.5714
 
-RandomForestClassifier  (trained in 5.8s)  confusion matrix on test:
-+-----+------+------+
-|label|pred_0|pred_1|
-+-----+------+------+
-|  0.0|    69|    11|
-|  1.0|    17|    26|
-+-----+------+------+
-
-
-=== performance comparison (test set, positive class = diabetic) ==========
-| Model                   | Accuracy | Precision | Recall |     F1 |    AUC |
-|-------------------------|----------|-----------|--------|--------|--------|
-| LogisticRegression      |   0.7967 |    0.7812 | 0.5814 | 0.6667 | 0.8640 |
-| DecisionTreeClassifier  |   0.8049 |    0.6939 | 0.7907 | 0.7391 | 0.8265 |
-| RandomForestClassifier  |   0.7724 |    0.7027 | 0.6047 | 0.6500 | 0.8430 |
+confusion matrices on test (rows = actual 0/1, cols = predicted 0/1):
+  LogisticRegression  [[ 51  26]  [  7  39]]
+  DecisionTree        [[ 56  21]  [ 15  31]]
+  RandomForest        [[ 58  19]  [ 10  36]]
 
 === 9. best model =========================================================
-best by F1 (tie-break AUC): DecisionTreeClassifier  F1=0.7391  AUC=0.8265
-F1 is the headline metric: the classes are imbalanced (~35% diabetic) and a
-missed diabetic (false negative) matters, so accuracy alone would flatter the models.
+ranked by cross-validated AUC (chosen without looking at the test set):
+  RandomForest         0.8488 +/- 0.0224
+  LogisticRegression   0.8456 +/- 0.0295
+  DecisionTree         0.7114 +/- 0.0696
 
-random forest feature importances:
-  Glucose                   0.289  #################
-  BMI                       0.160  #########
-  Age                       0.148  ########
-  DiabetesPedigreeFunction  0.110  ######
-  Pregnancies               0.094  #####
-  Insulin                   0.068  ####
-  BloodPressure             0.067  ###
-  SkinThickness             0.065  ###
+-> best model: RandomForest
+note: the test-set AUC confidence intervals overlap heavily, so on 123 test patients the
+three models are statistically hard to separate; the CV ranking is the more reliable signal.
+
+random forest feature importances (impurity-based):
+  Glucose                   0.389  #######################
+  BMI                       0.158  #########
+  Age                       0.147  ########
+  Insulin                   0.084  #####
+  DiabetesPedigreeFunction  0.071  ####
+  Pregnancies               0.064  ###
+  SkinThickness             0.050  ##
+  BloodPressure             0.037  ##
+
+logistic regression coefficients (standardised features -> comparable magnitudes):
+  Glucose                   +1.080
+  BMI                       +0.560
+  Pregnancies               +0.322
+  DiabetesPedigreeFunction  +0.125
+  Age                       +0.125
+  Insulin                   -0.020
+  SkinThickness             +0.007
+  BloodPressure             +0.000
+
+saved best pipeline to out/best_model/ and reloaded it OK (4 stages)
 
 === 10. predictions for new patient records ===============================
-+---------+-------+----+----+-----------+------------+
-|PatientID|Glucose|BMI |Age |P(diabetic)|Prediction  |
-+---------+-------+----+----+-----------+------------+
-|P-001    |89.0   |28.1|21.0|0.009      |Not diabetic|
-|P-002    |168.0  |38.2|40.0|0.87       |Diabetic    |
-|P-003    |120.0  |31.5|33.0|0.6        |Diabetic    |
-|P-004    |183.0  |23.3|52.0|0.765      |Diabetic    |
-|P-005    |102.0  |22.4|24.0|0.009      |Not diabetic|
-+---------+-------+----+----+-----------+------------+
++---------+-------+----+----+-----------+-------------------+
+|PatientID|Glucose|BMI |Age |P(diabetic)|Prediction (t=0.39)|
++---------+-------+----+----+-----------+-------------------+
+|P-001    |89.0   |28.1|21.0|0.031      |Not diabetic       |
+|P-002    |168.0  |38.2|40.0|0.857      |Diabetic           |
+|P-003    |120.0  |31.5|33.0|0.429      |Diabetic           |
+|P-004    |183.0  |23.3|52.0|0.713      |Diabetic           |
+|P-005    |102.0  |22.4|24.0|0.037      |Not diabetic       |
++---------+-------+----+----+-----------+-------------------+
 
+wrote out/metrics.json and out/roc_pr.png
 
 === 11. how MLlib scales ==================================================
 
-- the data is a DataFrame split into 4 partitions; every stage runs per-partition on executors.
-- Imputer / StandardScaler fit = one distributed aggregation pass (median via approxQuantile, mean/std via treeAggregate).
-- LogisticRegression: each iteration, executors compute gradients on their partitions, the driver
-  sums them (treeAggregate) and updates weights (L-BFGS). Data never moves to the driver.
-- Decision trees / random forests: features are binned, executors build per-partition histograms
-  of label stats for candidate splits, the driver picks the best split; RF trains trees in parallel.
-- the Pipeline object is just the recipe: same code runs on local[4] here or on a 100-node
-  YARN/Kubernetes cluster by changing --master.
+- training data lives in 4 partitions; every pipeline stage runs per partition on executors.
+- Imputer / StandardScaler fit = one distributed aggregation pass each (approxQuantile; mean/var via treeAggregate).
+- LogisticRegression (L-BFGS): each iteration, executors compute loss+gradient on their partitions; the driver
+  combines them with treeAggregate and updates the weights. Only an 8-dim vector crosses the network.
+- trees / forests: features are binned once; executors build per-partition label histograms for candidate
+  splits; the driver picks the best split per node. A forest grows many trees in the same passes over the data.
+- CrossValidator(parallelism=4) fits several (config, fold) models concurrently on the same cluster.
+- the Pipeline is the unit of deployment: saved to out/best_model/, reloaded, applied to new rows unchanged.
+  Same code runs on local[4] or a YARN/Kubernetes cluster by changing --master.
 
