@@ -1,3 +1,7 @@
+26/11/29 18:58:23 WARN Utils: Your hostname, vm resolves to a loopback address: 127.0.0.1; using 192.0.2.2 instead (on interface eth0)
+26/11/29 18:58:23 WARN Utils: Set SPARK_LOCAL_IP if you need to bind to another address
+Setting default log level to "WARN".
+26/11/29 18:58:24 WARN NativeCodeLoader: Unable to load native-hadoop library for your platform... using builtin-java classes where applicable
 
 === 3a. schema and structure ==============================================
 root
@@ -137,6 +141,57 @@ only showing top 12 rows
 +-------------+-----------+---------+
 
 
+=== 4b. window functions: best product per category, month-over-month growth 
++--------------+----------------+----------+----+
+|Category      |ProductName     |Revenue   |rank|
++--------------+----------------+----------+----+
+|Apparel       |Running Shoes   |2213032.18|1   |
+|Apparel       |Denim Jacket    |1655842.59|2   |
+|Electronics   |Laptop          |9869450.90|1   |
+|Electronics   |Smartphone      |6649313.56|2   |
+|Furniture     |Sofa 3-Seater   |5780673.83|1   |
+|Furniture     |Office Chair    |3504907.77|2   |
+|Grocery       |Olive Oil 1L    |777561.71 |1   |
+|Grocery       |Basmati Rice 5kg|592149.91 |2   |
+|Home & Kitchen|Water Purifier  |4283451.36|1   |
+|Home & Kitchen|Air Fryer       |2707509.59|2   |
++--------------+----------------+----------+----+
+
++-------+---------+---------+-----+
+|Month  |Revenue  |PrevMonth|MoM %|
++-------+---------+---------+-----+
+|2025-01|5491920.0|NULL     |NULL |
+|2025-02|4157309.0|5491920.0|-24.3|
+|2025-03|4567626.0|4157309.0|9.9  |
+|2025-04|5394882.0|4567626.0|18.1 |
+|2025-05|4370951.0|5394882.0|-19.0|
+|2025-06|6300550.0|4370951.0|44.1 |
+|2025-07|5496393.0|6300550.0|-12.8|
+|2025-08|4803627.0|5496393.0|-12.6|
+|2025-09|4265379.0|4803627.0|-11.2|
+|2025-10|5514567.0|4265379.0|29.3 |
+|2025-11|3945369.0|5514567.0|-28.5|
+|2025-12|5218809.0|3945369.0|32.3 |
++-------+---------+---------+-----+
+
+
+=== 4c. broadcast join with a small store dimension =======================
++------+-----------+------+
+|Region|Revenue    |Stores|
++------+-----------+------+
+|South |26823700.34|4     |
+|West  |16921563.65|2     |
+|North |11604473.64|1     |
+|East  |4177644.67 |1     |
++------+-----------+------+
+
+physical join strategy: BroadcastHashJoin
+
+=== 4d. columnar storage: Parquet partitioned by month + partition pruning 
+CSV 295 KB  ->  Parquet 124 KB across 12 month partitions
+rows in Dec 2025: 406
+scan only touches the matching folder -> PartitionFilters: [isnotnull(Month#3113), (Month#3113 = 2025-12)], PushedFilters
+
 === 5. RDD vs DataFrame: same question, two APIs ==========================
 Category                     RDD       DataFrame
 Apparel                5,478,586       5,478,586
@@ -144,9 +199,12 @@ Electronics           28,169,980      28,169,980
 Furniture             13,802,911      13,802,911
 Grocery                2,307,701       2,307,701
 Home & Kitchen        10,012,176      10,012,176
+identical results from both APIs (asserted)
+wrote 1,000,000 rows to /tmp/nanospark_sales_1000000.csv (59803 KB)
 
-wall time  RDD: 0.45s   DataFrame: 0.40s
-(same numbers both ways; this comparison skips the date check, so totals differ slightly from 3d)
+benchmark on 1,000,000 rows (58 MB CSV), median of 3:
+  RDD (python lambdas)     1.48s
+  DataFrame (Catalyst)     0.88s   -> 1.7x faster
 
             RDD                                   DataFrame
 data        distributed collection of            distributed table with a named,
@@ -161,13 +219,13 @@ use when    unstructured data, low-level         anything tabular (almost always
 
 
 === 6-7. lazy evaluation + the optimizer ==================================
-built a 5-step query in 72.9 ms -- no job has run yet (that's lazy evaluation)
+built a 5-step query in 30.5 ms -- no job has run yet (that's lazy evaluation)
 
 Catalyst plans (note: both filters get merged and pushed down, unused columns pruned):
 == Parsed Logical Plan ==
-'Aggregate ['StoreLocation], ['StoreLocation, sum('Lakhs) AS ElectronicsLakhs#2049]
+'Aggregate ['StoreLocation], ['StoreLocation, sum('Lakhs) AS ElectronicsLakhs#3324]
 +- Filter (Category#2 = Electronics)
-   +- Project [Category#2, StoreLocation#3, TotalAmount#175, ProductName#1, (TotalAmount#175 / 100000.0) AS Lakhs#2037]
+   +- Project [Category#2, StoreLocation#3, TotalAmount#175, ProductName#1, (TotalAmount#175 / 100000.0) AS Lakhs#3312]
       +- Filter (TotalAmount#175 > cast(10000 as double))
          +- Project [Category#2, StoreLocation#3, TotalAmount#175, ProductName#1]
             +- Project [TransactionID#0, ProductName#1, Category#2, StoreLocation#3, QuantitySold#4, UnitPrice#5, TxnDate#63, round((cast(QuantitySold#4 as double) * UnitPrice#5), 2) AS TotalAmount#175]
@@ -179,9 +237,9 @@ Catalyst plans (note: both filters get merged and pushed down, unused columns pr
 
 == Analyzed Logical Plan ==
 StoreLocation: string, ElectronicsLakhs: double
-Aggregate [StoreLocation#3], [StoreLocation#3, sum(Lakhs#2037) AS ElectronicsLakhs#2049]
+Aggregate [StoreLocation#3], [StoreLocation#3, sum(Lakhs#3312) AS ElectronicsLakhs#3324]
 +- Filter (Category#2 = Electronics)
-   +- Project [Category#2, StoreLocation#3, TotalAmount#175, ProductName#1, (TotalAmount#175 / 100000.0) AS Lakhs#2037]
+   +- Project [Category#2, StoreLocation#3, TotalAmount#175, ProductName#1, (TotalAmount#175 / 100000.0) AS Lakhs#3312]
       +- Filter (TotalAmount#175 > cast(10000 as double))
          +- Project [Category#2, StoreLocation#3, TotalAmount#175, ProductName#1]
             +- Project [TransactionID#0, ProductName#1, Category#2, StoreLocation#3, QuantitySold#4, UnitPrice#5, TxnDate#63, round((cast(QuantitySold#4 as double) * UnitPrice#5), 2) AS TotalAmount#175]
@@ -192,26 +250,26 @@ Aggregate [StoreLocation#3], [StoreLocation#3, sum(Lakhs#2037) AS ElectronicsLak
                            +- Relation [TransactionID#0,ProductName#1,Category#2,StoreLocation#3,QuantitySold#4,UnitPrice#5,TransactionDate#6] csv
 
 == Optimized Logical Plan ==
-Aggregate [StoreLocation#3], [StoreLocation#3, sum(Lakhs#2037) AS ElectronicsLakhs#2049]
-+- Project [StoreLocation#3, (TotalAmount#175 / 100000.0) AS Lakhs#2037]
+Aggregate [StoreLocation#3], [StoreLocation#3, sum(Lakhs#3312) AS ElectronicsLakhs#3324]
++- Project [StoreLocation#3, (TotalAmount#175 / 100000.0) AS Lakhs#3312]
    +- Filter ((isnotnull(TotalAmount#175) AND isnotnull(Category#2)) AND ((TotalAmount#175 > 10000.0) AND (Category#2 = Electronics)))
       +- InMemoryRelation [TransactionID#0, ProductName#1, Category#2, StoreLocation#3, QuantitySold#4, UnitPrice#5, TxnDate#63, TotalAmount#175], StorageLevel(disk, memory, deserialized, 1 replicas)
             +- *(1) Project [TransactionID#0, ProductName#1, Category#2, StoreLocation#3, QuantitySold#4, UnitPrice#5, cast(gettimestamp(TransactionDate#6, yyyy-MM-dd, TimestampType, Some(Asia/Calcutta), false) as date) AS TxnDate#63, round((cast(QuantitySold#4 as double) * UnitPrice#5), 2) AS TotalAmount#175]
                +- *(1) Filter ((isnotnull(QuantitySold#4) AND atleastnnonnulls(4, StoreLocation#3, QuantitySold#4, UnitPrice#5, cast(gettimestamp(TransactionDate#6, yyyy-MM-dd, TimestampType, Some(Asia/Calcutta), false) as date))) AND (QuantitySold#4 > 0))
-                  +- FileScan csv [TransactionID#0,ProductName#1,Category#2,StoreLocation#3,QuantitySold#4,UnitPrice#5,TransactionDate#6] Batched: false, DataFilters: [isnotnull(QuantitySold#4), atleastnnonnulls(4, StoreLocation#3, QuantitySold#4, UnitPrice#5, cas..., Format: CSV, Location: InMemoryFileIndex(1 paths)[file:./02-dataframe/data/sales.csv], PartitionFilters: [], PushedFilters: [IsNotNull(QuantitySold), GreaterThan(QuantitySold,0)], ReadSchema: struct<TransactionID:string,ProductName:string,Category:string,StoreLocation:string,QuantitySold:...
+                  +- FileScan csv [TransactionID#0,ProductName#1,Category#2,StoreLocation#3,QuantitySold#4,UnitPrice#5,TransactionDate#6] Batched: false, DataFilters: [isnotnull(QuantitySold#4), atleastnnonnulls(4, StoreLocation#3, QuantitySold#4, UnitPrice#5, cas..., Format: CSV, Location: InMemoryFileIndex(1 paths)[file:/home/claude/nanospark/02-dataframe/data/sales.csv], PartitionFilters: [], PushedFilters: [IsNotNull(QuantitySold), GreaterThan(QuantitySold,0)], ReadSchema: struct<TransactionID:string,ProductName:string,Category:string,StoreLocation:string,QuantitySold:...
 
 == Physical Plan ==
 AdaptiveSparkPlan isFinalPlan=false
-+- HashAggregate(keys=[StoreLocation#3], functions=[sum(Lakhs#2037)], output=[StoreLocation#3, ElectronicsLakhs#2049])
-   +- Exchange hashpartitioning(StoreLocation#3, 8), ENSURE_REQUIREMENTS, [plan_id=727]
-      +- HashAggregate(keys=[StoreLocation#3], functions=[partial_sum(Lakhs#2037)], output=[StoreLocation#3, sum#2173])
-         +- Project [StoreLocation#3, (TotalAmount#175 / 100000.0) AS Lakhs#2037]
++- HashAggregate(keys=[StoreLocation#3], functions=[sum(Lakhs#3312)], output=[StoreLocation#3, ElectronicsLakhs#3324])
+   +- Exchange hashpartitioning(StoreLocation#3, 8), ENSURE_REQUIREMENTS, [plan_id=1719]
+      +- HashAggregate(keys=[StoreLocation#3], functions=[partial_sum(Lakhs#3312)], output=[StoreLocation#3, sum#3448])
+         +- Project [StoreLocation#3, (TotalAmount#175 / 100000.0) AS Lakhs#3312]
             +- Filter (((isnotnull(TotalAmount#175) AND isnotnull(Category#2)) AND (TotalAmount#175 > 10000.0)) AND (Category#2 = Electronics))
                +- InMemoryTableScan [Category#2, StoreLocation#3, TotalAmount#175], [isnotnull(TotalAmount#175), isnotnull(Category#2), (TotalAmount#175 > 10000.0), (Category#2 = Electronics)]
                      +- InMemoryRelation [TransactionID#0, ProductName#1, Category#2, StoreLocation#3, QuantitySold#4, UnitPrice#5, TxnDate#63, TotalAmount#175], StorageLevel(disk, memory, deserialized, 1 replicas)
                            +- *(1) Project [TransactionID#0, ProductName#1, Category#2, StoreLocation#3, QuantitySold#4, UnitPrice#5, cast(gettimestamp(TransactionDate#6, yyyy-MM-dd, TimestampType, Some(Asia/Calcutta), false) as date) AS TxnDate#63, round((cast(QuantitySold#4 as double) * UnitPrice#5), 2) AS TotalAmount#175]
                               +- *(1) Filter ((isnotnull(QuantitySold#4) AND atleastnnonnulls(4, StoreLocation#3, QuantitySold#4, UnitPrice#5, cast(gettimestamp(TransactionDate#6, yyyy-MM-dd, TimestampType, Some(Asia/Calcutta), false) as date))) AND (QuantitySold#4 > 0))
-                                 +- FileScan csv [TransactionID#0,ProductName#1,Category#2,StoreLocation#3,QuantitySold#4,UnitPrice#5,TransactionDate#6] Batched: false, DataFilters: [isnotnull(QuantitySold#4), atleastnnonnulls(4, StoreLocation#3, QuantitySold#4, UnitPrice#5, cas..., Format: CSV, Location: InMemoryFileIndex(1 paths)[file:./02-dataframe/data/sales.csv], PartitionFilters: [], PushedFilters: [IsNotNull(QuantitySold), GreaterThan(QuantitySold,0)], ReadSchema: struct<TransactionID:string,ProductName:string,Category:string,StoreLocation:string,QuantitySold:...
+                                 +- FileScan csv [TransactionID#0,ProductName#1,Category#2,StoreLocation#3,QuantitySold#4,UnitPrice#5,TransactionDate#6] Batched: false, DataFilters: [isnotnull(QuantitySold#4), atleastnnonnulls(4, StoreLocation#3, QuantitySold#4, UnitPrice#5, cas..., Format: CSV, Location: InMemoryFileIndex(1 paths)[file:/home/claude/nanospark/02-dataframe/data/sales.csv], PartitionFilters: [], PushedFilters: [IsNotNull(QuantitySold), GreaterThan(QuantitySold,0)], ReadSchema: struct<TransactionID:string,ProductName:string,Category:string,StoreLocation:string,QuantitySold:...
 
 +-------------+------------------+
 |StoreLocation|  ElectronicsLakhs|
@@ -226,4 +284,4 @@ AdaptiveSparkPlan isFinalPlan=false
 |   Coimbatore|         9.8364421|
 +-------------+------------------+
 
-show() is an action -> jobs ran in 0.23s. See the SQL/DataFrame tab of the Spark UI for the DAG.
+show() is an action -> jobs ran in 0.22s. See the SQL/DataFrame tab of the Spark UI for the DAG.
