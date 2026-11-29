@@ -1,4 +1,8 @@
-# 01-rdd: student academic performance with Spark RDDs (Scala)
+# Assignment 1: Scala programming & distributed data processing using RDDs
+
+**Big Data Analytics (23AID302) · Ritesh Roshan Sahoo · Roll No. 24036**
+
+*Student Academic Performance Analysis Using Apache Spark RDDs*
 
 ```bash
 bash run.sh                   # build the Student objects in code, then run
@@ -25,6 +29,24 @@ The full run log is in [`out/output.txt`](out/output.txt) and the Spark UI captu
 | 5 | lazy evaluation | section 5: an accumulator shows **0** rows touched after 4 transformations, then **16** after `collect()` |
 | 6 | DAG | `toDebugString` + `out/screenshots/spark_ui_dag_job10.png` |
 | 7 | distribution | `mapPartitionsWithIndex` shows which ids ended up in which of the 4 partitions |
+| + | correctness | section 8 recomputes every answer with plain Scala collections; any mismatch makes the program exit non-zero (CI runs it) |
+| + | at scale | section 9: 1M generated students, with a `SparkListener` measuring stages, tasks and shuffle bytes |
+
+## measured at 1M rows (section 9)
+
+| operation | time | stages | tasks | records shuffled | shuffle bytes |
+|---|---|---|---|---|---|
+| `groupByKey().mapValues(avg)` | 2,022 ms | 2 | 16 | 1,000,000 | 3,116.7 KiB |
+| `reduceByKey` on `(sum, count)` | 829 ms | 2 | 16 | 64 | 6.4 KiB |
+| `aggregateByKey((0,0))(seq, comb)` | 625 ms | 2 | 16 | 64 | 6.4 KiB |
+| count + max, **uncached** | 662 ms | 2 | 16 | 0 | 0 |
+| count + max, **cached** | 203 ms | 2 | 16 | 0 | 0 |
+| `reduceByKey` on a hash-partitioned RDD | 158 ms | **1** | 8 | 0 | 0 |
+
+What the numbers show:
+- `groupByKey` ships every record across the network. `reduceByKey` and `aggregateByKey` combine on the map side first, so only one partial `(sum, count)` per (partition, department) moves: 8 × 8 = 64 records, about **490x less data** for the same answer.
+- `cache()` makes the second and later actions read from memory instead of recomputing the lineage, which is 3.3x faster here.
+- Once an RDD is `partitionBy(HashPartitioner)`ed, Spark knows where every key lives. A later `reduceByKey` becomes a narrow dependency: the job runs in **1 stage instead of 2, with no shuffle**.
 
 ## the "explain" parts
 
