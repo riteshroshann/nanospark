@@ -6,10 +6,13 @@ so that the cleaning step in sales.py has something to do.
 
     python gen_sales.py            # writes data/sales.csv
 """
-import csv, random, datetime, os
+import csv, random, datetime, os, sys
 
 random.seed(1337)
-N = 5000
+# python gen_sales.py               -> data/sales.csv (5,000 rows, committed)
+# python gen_sales.py 1000000 PATH  -> a big copy for benchmarking (not committed)
+N = int(sys.argv[1]) if len(sys.argv) > 1 else 5000
+OUT = sys.argv[2] if len(sys.argv) > 2 else "data/sales.csv"
 
 # product -> (category, base unit price in INR)
 PRODUCTS = {
@@ -52,10 +55,10 @@ for i in range(1, N + 1):
     elif r < 0.030: row[6] = "2025-13-45"           # invalid date
     rows.append(row)
 
-os.makedirs("data", exist_ok=True)
-with open("data/sales.csv", "w", newline="") as f:
+os.makedirs(os.path.dirname(OUT) or ".", exist_ok=True)
+with open(OUT, "w", newline="") as f:
     w = csv.writer(f)
     w.writerow(["TransactionID", "ProductName", "Category", "StoreLocation",
                 "QuantitySold", "UnitPrice", "TransactionDate"])
     w.writerows(rows)
-print(f"wrote {len(rows)} rows to data/sales.csv ({os.path.getsize('data/sales.csv')/1024:.0f} KB)")
+print(f"wrote {len(rows):,} rows to {OUT} ({os.path.getsize(OUT)/1024:.0f} KB)")

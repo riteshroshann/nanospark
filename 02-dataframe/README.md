@@ -1,7 +1,11 @@
-# 02-dataframe: retail sales BI with Spark DataFrames
+# Assignment 2: DataFrame operations & Spark architecture
+
+**Big Data Analytics (23AID302) · Ritesh Roshan Sahoo · Roll No. 24036**
+
+*Sales Data Processing and Business Intelligence Using Spark DataFrames*
 
 ```bash
-python gen_sales.py      # (re)generates data/sales.csv with a fixed seed; already committed
+python gen_sales.py      # (re)generates data/sales.csv byte-for-byte (seed 1337); already committed
 python sales.py          # runs everything
 HOLD=120 python sales.py # keep the Spark UI open at localhost:4040
 ```
@@ -25,6 +29,9 @@ The full run log is in [`out/output.txt`](out/output.txt) and the Spark UI captu
 | 3f | revenue per location | Mumbai ₹1.27 Cr, Delhi ₹1.16 Cr, Bengaluru ₹0.96 Cr, … |
 | 3g | transactions > ₹10,000 | 1,292 |
 | 4 | group + agg + sort + filter | monthly revenue per category (only rows > ₹5 L), plus the same idea in Spark SQL |
+| 4b | window functions | top-2 products per category with `rank()`; month-over-month growth with `lag()` |
+| 4c | joins | fact table ⨝ store dimension (region, format); the plan confirms a **BroadcastHashJoin**, so the 5k fact rows aren't shuffled |
+| 4d | storage | written as Parquet partitioned by month: 295 KB CSV → 124 KB Parquet; a `Month = '2025-12'` query shows `PartitionFilters`, so only 1 of 12 folders is read |
 | 5 | RDD vs DataFrame | the same per-category revenue computed both ways: identical numbers, comparison table below |
 | 6 | Spark UI / DAG | `out/screenshots/` |
 | 7 | lazy eval + optimizer | `explain(mode="extended")` on a 5-step query |
@@ -39,7 +46,7 @@ The full run log is in [`out/output.txt`](out/output.txt) and the Spark UI captu
 | in Python | every row is pickled to a Python worker and back | the plan runs entirely in the JVM; Python only describes it |
 | memory | Java/Python objects | columnar / binary, much smaller (see `InMemoryTableScan`) |
 
-Both APIs gave exactly the same per-category totals (section 5). On this small file the DataFrame was already a bit faster, 0.38 s against 0.52 s. The gap grows with data size because the RDD path pays Python serialization for every row.
+Both APIs give exactly the same per-category totals; the script asserts it. Timing a 5k-row file says nothing, so section 5 generates a **1,000,000-row (58 MB)** copy with the same generator and takes the median of 3 runs: **RDD 1.48 s vs DataFrame 0.88 s (1.7x)** on 4 local cores. The gap comes from the RDD path pickling every row out to Python workers, while the DataFrame plan runs entirely in the JVM with whole-stage codegen. It widens with wider rows and more complex expressions.
 
 ## Spark UI screenshots
 
