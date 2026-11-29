@@ -1,2 +1,4 @@
 pyspark==3.5.3
 numpy
+pandas
+matplotlib

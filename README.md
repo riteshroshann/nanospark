@@ -1,63 +1,68 @@
 # nanospark
 
-The simplest, smallest repo for learning Apache Spark by doing. Three self-contained assignments, each one file you can read top to bottom in a few minutes: RDDs in Scala → DataFrames → MLlib.
+**Big Data Analytics (23AID302): Assignments 1–3**
+**Ritesh Roshan Sahoo · Roll No. 24036**
 
-Big Data Analytics (23AID302).
+[![ci](https://github.com/riteshroshann/nanospark/actions/workflows/ci.yml/badge.svg)](https://github.com/riteshroshann/nanospark/actions/workflows/ci.yml)
+
+The smallest repo that takes you from Spark RDDs to DataFrames to an MLlib pipeline. Each assignment is one file you can read top to bottom. Every claim in the write-ups comes from a measured number in the committed output, and CI re-runs all three assignments on every push.
+
+| # | Assignment | Code | Headline result |
+|---|---|---|---|
+| 1 | Scala programming & RDDs: student performance | [`01-rdd/`](01-rdd) | all RDD answers checked against plain Scala collections; on 1M rows, `groupByKey` shuffles **3.1 MB** vs **6.4 KB** for `reduceByKey` (~490x less) |
+| 2 | DataFrames & Spark architecture: retail sales BI | [`02-dataframe/`](02-dataframe) | 5,000 → 4,830 rows after cleaning; Catalyst predicate pushdown, BroadcastHashJoin and Parquet partition pruning confirmed in the physical plans; DataFrame **1.7x** faster than RDD at 1M rows |
+| 3 | MLlib pipeline: diabetes prediction (Pima) | [`03-mllib/`](03-mllib) | 3 models, each tuned by 5-fold CV; **Random Forest** best (CV AUC 0.849 ± 0.022, test AUC 0.825, recall 0.78 at a CV-chosen threshold) |
 
 ```
 nanospark/
-├── 01-rdd/          RDDs in Scala: student academic performance
+├── 01-rdd/              Scala · RDDs
 │   ├── src/main/scala/StudentRDD.scala
 │   ├── data/students.csv
 │   ├── build.sbt, run.sh
-│   └── out/         output.txt + Spark UI / DAG screenshots
-├── 02-dataframe/    DataFrames + Spark architecture: retail sales BI
+│   └── out/             output.txt, Spark UI + DAG screenshots
+├── 02-dataframe/        PySpark · DataFrames, SQL, window functions, joins, Parquet
 │   ├── sales.py, gen_sales.py
-│   ├── data/sales.csv            (5,000 rows, ~295 KB, a few deliberately dirty)
-│   └── out/         output.txt + Spark UI / DAG / SQL-plan screenshots
-├── 03-mllib/        MLlib pipeline: diabetes prediction (Pima Indians)
+│   ├── data/sales.csv   5,000 rows, 295 KB, ~3% deliberately dirty
+│   └── out/             output.txt, Spark UI / DAG / SQL-plan screenshots
+├── 03-mllib/            PySpark · MLlib Pipeline + CrossValidator
 │   ├── diabetes.py
-│   ├── data/diabetes.csv         (768 rows, 24 KB)
-│   └── out/output.txt
-└── conf/log4j2.properties        (keeps Spark's logging quiet)
+│   ├── data/diabetes.csv  768 rows, 24 KB
+│   └── out/             output.txt, metrics.json, roc_pr.png
+├── tests/               dataset checks (pytest)
+├── conf/                log4j2 config (keeps Spark quiet)
+└── .github/workflows/   CI: tests + all three assignments end to end
 ```
 
-## quick start
+## run it
 
-All you need is Java 17+ and Python 3.9+. The PySpark wheel includes Spark, Scala, and a compiler, so the Scala part doesn't need sbt either.
+You need Java 17+ and Python 3.9+. The PySpark wheel ships Spark, Scala and a Scala compiler, so the Scala assignment doesn't need sbt either.
 
 ```bash
 pip install -r requirements.txt
+pytest -q tests                      # dataset checks, < 1 s
 
-cd 01-rdd && bash run.sh           # Scala, compiles + spark-submits
-cd 02-dataframe && python sales.py
-cd 03-mllib && python diabetes.py
+bash 01-rdd/run.sh                   # Scala: compile + spark-submit, ~30 s
+python 02-dataframe/sales.py         # ~40 s (includes a 1M-row benchmark)
+python 03-mllib/diabetes.py          # ~4 min (165 cross-validation fits); --fast for ~1 min
 ```
 
-To browse the Spark UI at http://localhost:4040 after a run finishes, set `HOLD=120` in front of any of the commands above to keep it open.
+Put `HOLD=120` in front of any of these to keep the Spark UI at http://localhost:4040 open after the run.
 
-## results at a glance
+## what makes this more than a minimal solution
 
-**01-rdd.** 16 students, 5 departments, average mark 79.06. Top student: Saanvi Gupta (CSE, 95). Ten students scored above 75. The accumulator check confirms lazy evaluation: zero rows are touched until `collect()`, then all 16.
-
-**02-dataframe.** 5,000 transactions → 4,830 after cleaning (170 rows had nulls, negative quantities, bad prices or bad dates). Electronics brings in the most revenue (₹2.80 Cr) and Mumbai is the top store. 1,292 transactions are above ₹10,000. RDD and DataFrame give identical per-category totals.
-
-**03-mllib.** 80/20 split, positive class = diabetic:
-
-| Model | Accuracy | Precision | Recall | F1 | AUC |
-|---|---|---|---|---|---|
-| Logistic Regression | 0.7967 | 0.7812 | 0.5814 | 0.6667 | 0.8640 |
-| **Decision Tree** | **0.8049** | 0.6939 | **0.7907** | **0.7391** | 0.8265 |
-| Random Forest | 0.7724 | 0.7027 | 0.6047 | 0.6500 | 0.8430 |
-
-Each folder has its own README covering the "explain" parts of its brief.
+- **Correctness is checked, not assumed.** Assignment 1 recomputes every RDD answer with plain Scala collections and exits non-zero on any mismatch. Assignment 2 asserts that the RDD and DataFrame implementations agree. `tests/` pins the datasets, including a byte-for-byte check that the generator is deterministic.
+- **Explanations are backed by measurements.** A `SparkListener` counts the stages, tasks and shuffle bytes behind each claim. Physical plans are inspected for pushdown, broadcast and pruning. Benchmarks use the median of 3 runs at 1M rows rather than a single timing on a toy file.
+- **Sound ML methodology.** Imputation happens inside the pipeline, so nothing leaks. The split is stratified. Every model is tuned by 5-fold CV. The decision threshold is picked on out-of-fold predictions, and the test set is used exactly once, with bootstrap 95% confidence intervals. The best model is saved and reloaded before it scores new patients.
+- **Reproducible.** Fixed seeds, pinned Spark, a deterministic data generator, and CI on every push.
 
 ## datasets
 
-- `01-rdd/data/students.csv`: hand-made, the same 16 records that are built as Scala objects in code.
-- `02-dataframe/data/sales.csv`: synthetic, generated by `gen_sales.py` (fixed seed, so it's reproducible).
-- `03-mllib/data/diabetes.csv`: Pima Indians Diabetes Database (UCI / NIDDK), https://www.kaggle.com/datasets/uciml/pima-indians-diabetes-database
+| | file | source |
+|---|---|---|
+| 1 | `01-rdd/data/students.csv` | created for this assignment: the 16 `Student` objects the brief asks for, also exported as CSV ([raw](https://raw.githubusercontent.com/riteshroshann/nanospark/main/01-rdd/data/students.csv)) |
+| 2 | `02-dataframe/data/sales.csv` | created for this assignment with `gen_sales.py` (seed 1337), with exactly the 7 attributes the brief specifies ([raw](https://raw.githubusercontent.com/riteshroshann/nanospark/main/02-dataframe/data/sales.csv)) |
+| 3 | `03-mllib/data/diabetes.csv` | **Pima Indians Diabetes Database**, National Institute of Diabetes and Digestive and Kidney Diseases, via [Kaggle (UCI ML)](https://www.kaggle.com/datasets/uciml/pima-indians-diabetes-database) |
 
 ## license
 
-MIT
+MIT © 2026 Ritesh Roshan Sahoo

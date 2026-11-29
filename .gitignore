@@ -6,3 +6,5 @@ metastore_db/
 derby.log
 .idea/
 .DS_Store
+03-mllib/out/best_model/
+.pytest_cache/
