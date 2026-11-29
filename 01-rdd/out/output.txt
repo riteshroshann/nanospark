@@ -49,8 +49,8 @@ overall average = 79.06  (over 16 students)
 Student(106,Saanvi Gupta,CSE,5,95.0)
 
 === 4. transformations vs actions =========================================
-map() returned in 2.385 ms -> MapPartitionsRDD (no job launched)
-count() returned 16 in 33.2 ms -> a job ran on the cluster
+map() returned in 2.330 ms -> MapPartitionsRDD (no job launched)
+count() returned 16 in 41.9 ms -> a job ran on the cluster
 
 === 5. lazy evaluation ====================================================
 after defining 4 transformations, rows touched = 0
@@ -61,11 +61,11 @@ after collect(),               rows touched = 16
   max in MECH   = 86.0
 
 === 6. lineage (toDebugString) ============================================
-(4) ShuffledRDD[18] at reduceByKey at StudentRDD.scala:100 []
- +-(4) MapPartitionsRDD[17] at map at StudentRDD.scala:99 []
-    |  MapPartitionsRDD[16] at filter at StudentRDD.scala:98 []
-    |  MapPartitionsRDD[15] at map at StudentRDD.scala:97 []
-    |  ParallelCollectionRDD[0] at parallelize at StudentRDD.scala:49 []
+(4) ShuffledRDD[18] at reduceByKey at StudentRDD.scala:123 []
+ +-(4) MapPartitionsRDD[17] at map at StudentRDD.scala:122 []
+    |  MapPartitionsRDD[16] at filter at StudentRDD.scala:121 []
+    |  MapPartitionsRDD[15] at map at StudentRDD.scala:120 []
+    |  ParallelCollectionRDD[0] at parallelize at StudentRDD.scala:72 []
     |      CachedPartitions: 4; MemorySize: 2.2 KiB; DiskSize: 0.0 B
 partitions: 4, dependencies: ShuffleDependency
 
@@ -75,3 +75,29 @@ partition 1 -> 105, 106, 107, 108
 partition 2 -> 109, 110, 111, 112
 partition 3 -> 113, 114, 115, 116
 default parallelism = 4, master = local[4]
+
+=== 8. self-check against plain Scala collections =========================
+  PASS  filter marks > 75
+  PASS  count per department
+  PASS  overall average
+  PASS  top student
+  PASS  lazy pipeline (max per dept, sem >= 3)
+
+=== 9. at scale: 1,000,000 generated students, 8 partitions ===============
+  average marks per department, three ways:
+  groupByKey().mapValues(avg)                      2022 ms  stages  2  tasks  16  shuffled  1,000,000 recs   3,116.7 KiB
+  map((m,1)).reduceByKey(sum pairs)                 829 ms  stages  2  tasks  16  shuffled         64 recs       6.4 KiB
+  aggregateByKey((0,0))(seq, comb)                  625 ms  stages  2  tasks  16  shuffled         64 recs       6.4 KiB
+  PASS  groupByKey == reduceByKey == aggregateByKey
+  -> groupByKey ships every (dept, mark) pair across the network; reduceByKey/aggregateByKey
+     combine map-side first, so only ~1 record per (partition, dept) is shuffled.
+
+  caching: run the same 2 actions on an uncached vs cached RDD
+  uncached: count + max (recomputes lineage x2)      662 ms  stages  2  tasks  16  shuffled          0 recs       0.0 KiB
+  cached:   count + max (reads from memory)         203 ms  stages  2  tasks  16  shuffled          0 recs       0.0 KiB
+
+  partitioning: pre-partition by key so a later reduceByKey needs no shuffle
+  reduceByKey on hash-partitioned RDD               158 ms  stages  1  tasks   8  shuffled          0 recs       0.0 KiB
+  -> 0 shuffle bytes: the partitioner is known, so reduceByKey is a narrow dependency.
+
+all self-checks passed
