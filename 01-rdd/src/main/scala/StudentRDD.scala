@@ -1,13 +1,35 @@
 // Assignment 1: Student Academic Performance Analysis using Spark RDDs.
-// One file, top to bottom. Run with ./run.sh (or sbt package + spark-submit).
+// One file, top to bottom. Run with `bash run.sh` (or sbt package + spark-submit).
+//
+// Sections 1-7 answer the brief. Section 8 checks every RDD answer against plain
+// Scala collections (the program exits non-zero on any mismatch). Section 9 scales
+// to 1M generated students and measures what shuffles actually cost, using a
+// SparkListener, to back the "how Spark distributes work" explanation with numbers.
 
-import org.apache.spark.{SparkConf, SparkContext}
+import org.apache.spark.{SparkConf, SparkContext, HashPartitioner}
 import org.apache.spark.rdd.RDD
+import org.apache.spark.scheduler.{SparkListener, SparkListenerStageCompleted, SparkListenerTaskEnd}
+import java.util.concurrent.atomic.AtomicLong
+import scala.collection.mutable
 
 // -----------------------------------------------------------------------------
 // 1. the entity
 
 case class Student(id: Int, name: String, department: String, semester: Int, marks: Double)
+
+// counts what the cluster actually did: tasks, shuffle bytes written, records shuffled
+class Metrics extends SparkListener {
+  val tasks = new AtomicLong; val shuffleBytes = new AtomicLong; val shuffleRecords = new AtomicLong
+  val stages = new AtomicLong
+  override def onTaskEnd(e: SparkListenerTaskEnd): Unit = if (e.taskMetrics != null) {
+    tasks.incrementAndGet()
+    shuffleBytes.addAndGet(e.taskMetrics.shuffleWriteMetrics.bytesWritten)
+    shuffleRecords.addAndGet(e.taskMetrics.shuffleWriteMetrics.recordsWritten)
+  }
+  override def onStageCompleted(e: SparkListenerStageCompleted): Unit = stages.incrementAndGet()
+  def reset(): Unit = Seq(tasks, shuffleBytes, shuffleRecords, stages).foreach(_.set(0))
+  def snapshot: (Long, Long, Long, Long) = (stages.get, tasks.get, shuffleRecords.get, shuffleBytes.get)
+}
 
 object StudentRDD {
 
@@ -42,6 +64,7 @@ object StudentRDD {
     val conf = new SparkConf().setAppName("StudentRDD").setIfMissing("spark.master", "local[*]")
     val sc = new SparkContext(conf)
     sc.setLogLevel("WARN")
+    val metrics = new Metrics; sc.addSparkListener(metrics)
 
     // optional: ./run.sh data/students.csv  -> read from file instead of the Seq above
     val rdd: RDD[Student] =
@@ -116,6 +139,70 @@ object StudentRDD {
     rdd.mapPartitionsWithIndex { (i, it) => Iterator((i, it.map(_.id).toList)) }
       .collect().foreach { case (i, ids) => println(s"partition $i -> ${ids.mkString(", ")}") }
     println(s"default parallelism = ${sc.defaultParallelism}, master = ${sc.master}")
+
+    // -------------------------------------------------------------------------
+    // 8. correctness: every answer above, recomputed with plain Scala collections
+    section("8. self-check against plain Scala collections")
+    val local = rdd.collect().toSeq
+    val failures = mutable.ArrayBuffer[String]()
+    def check(what: String, ok: Boolean): Unit = {
+      println(f"  ${if (ok) "PASS" else "FAIL"}  $what"); if (!ok) failures += what
+    }
+    check("filter marks > 75", toppers.map(_.id).collect().toSet == local.filter(_.marks > 75).map(_.id).toSet)
+    check("count per department", rdd.map(s => (s.department, 1)).reduceByKey(_ + _).collect().toMap ==
+      local.groupBy(_.department).map { case (d, xs) => d -> xs.size })
+    check("overall average", math.abs(sum / n - local.map(_.marks).sum / local.size) < 1e-9)
+    check("top student", best.marks == local.map(_.marks).max)
+    check("lazy pipeline (max per dept, sem >= 3)", res.toMap ==
+      local.filter(_.semester >= 3).groupBy(_.department).map { case (d, xs) => d -> xs.map(_.marks).max })
+    if (failures.nonEmpty) { sc.stop(); sys.error(s"self-check failed: ${failures.mkString(", ")}") }
+
+    // -------------------------------------------------------------------------
+    // 9. at scale: what does a shuffle cost? (1M generated students)
+    val N = sys.env.getOrElse("N", "1000000").toInt
+    section(f"9. at scale: $N%,d generated students, 8 partitions")
+    val depts = Array("CSE", "ECE", "MECH", "AIDS", "CIVIL", "EEE", "CHEM", "BIO")
+    val big = sc.parallelize(0 until N, 8).map { i =>
+      val r = new scala.util.Random(i)   // deterministic per row
+      Student(i, s"student-$i", depts(r.nextInt(depts.length)), 1 + r.nextInt(8), math.round(35 + r.nextGaussian() * 15 + 40).toDouble.max(0).min(100))
+    }
+
+    def measure[T](label: String)(body: => T): T = {
+      metrics.reset(); val t0 = System.nanoTime(); val out = body; val ms = (System.nanoTime() - t0) / 1e6
+      Thread.sleep(300) // listener events are async; let them land
+      val (st, tk, rec, by) = metrics.snapshot
+      println(f"  $label%-44s ${ms}%8.0f ms  stages $st%2d  tasks $tk%3d  shuffled $rec%,10d recs ${by / 1024.0}%,9.1f KiB")
+      out
+    }
+
+    println("  average marks per department, three ways:")
+    val viaGroup = measure("groupByKey().mapValues(avg)") {
+      big.map(s => (s.department, s.marks)).groupByKey().mapValues(v => v.sum / v.size).collect().toMap }
+    val viaReduce = measure("map((m,1)).reduceByKey(sum pairs)") {
+      big.map(s => (s.department, (s.marks, 1L))).reduceByKey((a, b) => (a._1 + b._1, a._2 + b._2))
+         .mapValues { case (t, c) => t / c }.collect().toMap }
+    val viaAgg = measure("aggregateByKey((0,0))(seq, comb)") {
+      big.map(s => (s.department, s.marks)).aggregateByKey((0.0, 0L))(
+        (acc, m) => (acc._1 + m, acc._2 + 1), (a, b) => (a._1 + b._1, a._2 + b._2))
+         .mapValues { case (t, c) => t / c }.collect().toMap }
+    check("groupByKey == reduceByKey == aggregateByKey",
+      viaGroup.keySet == viaReduce.keySet && viaGroup.forall { case (k, v) => math.abs(v - viaReduce(k)) < 1e-6 && math.abs(v - viaAgg(k)) < 1e-6 })
+    println("  -> groupByKey ships every (dept, mark) pair across the network; reduceByKey/aggregateByKey")
+    println("     combine map-side first, so only ~1 record per (partition, dept) is shuffled.")
+
+    println("\n  caching: run the same 2 actions on an uncached vs cached RDD")
+    val filtered = big.filter(_.marks > 75)
+    measure("uncached: count + max (recomputes lineage x2)") { (filtered.count(), filtered.map(_.marks).max()) }
+    filtered.cache().count()
+    measure("cached:   count + max (reads from memory)") { (filtered.count(), filtered.map(_.marks).max()) }
+
+    println("\n  partitioning: pre-partition by key so a later reduceByKey needs no shuffle")
+    val byDept = big.map(s => (s.department, s.marks)).partitionBy(new HashPartitioner(8)).cache()
+    byDept.count()
+    measure("reduceByKey on hash-partitioned RDD") { byDept.reduceByKey(math.max).collect() }
+    println(s"  -> 0 shuffle bytes: the partitioner is known, so reduceByKey is a narrow dependency.")
+    if (failures.nonEmpty) { sc.stop(); sys.error(s"self-check failed: ${failures.mkString(", ")}") }
+    println("\nall self-checks passed")
 
     // keep the UI alive for screenshots: HOLD=60 ./run.sh
     sys.env.get("HOLD").foreach { s => println(s"\nSpark UI at ${sc.uiWebUrl.getOrElse("?")} for ${s}s"); Thread.sleep(s.toLong * 1000) }
