@@ -1,0 +1,77 @@
+
+=== 3a. all student records ===============================================
+ 101  Aarav Sharma     CSE    sem 5   88.0
+ 102  Diya Patel       CSE    sem 5   72.0
+ 103  Vihaan Reddy     ECE    sem 3   91.0
+ 104  Ananya Iyer      ECE    sem 3   67.0
+ 105  Arjun Nair       MECH   sem 7   79.0
+ 106  Saanvi Gupta     CSE    sem 5   95.0
+ 107  Reyansh Kumar    MECH   sem 7   58.0
+ 108  Ishita Menon     AIDS   sem 5   84.0
+ 109  Kabir Singh      AIDS   sem 5   76.0
+ 110  Meera Joshi      ECE    sem 3   82.0
+ 111  Rohan Das        CIVIL  sem 1   64.0
+ 112  Tara Pillai      AIDS   sem 5   90.0
+ 113  Aditya Rao       CIVIL  sem 1   71.0
+ 114  Nisha Verma      CSE    sem 5   69.0
+ 115  Karthik Bhat     MECH   sem 7   86.0
+ 116  Pooja Krishnan   AIDS   sem 5   93.0
+
+=== 3b. students with marks > 75 ==========================================
+Saanvi Gupta      95.0
+Pooja Krishnan    93.0
+Vihaan Reddy      91.0
+Tara Pillai       90.0
+Aarav Sharma      88.0
+Karthik Bhat      86.0
+Ishita Menon      84.0
+Meera Joshi       82.0
+Arjun Nair        79.0
+Kabir Singh       76.0
+count = 10
+
+=== 3c. number of students per department =================================
+AIDS   4
+CIVIL  2
+CSE    4
+ECE    3
+MECH   3
+
+=== 3d. average marks =====================================================
+overall average = 79.06  (over 16 students)
+  AIDS   85.75
+  CIVIL  67.50
+  CSE    81.00
+  ECE    80.00
+  MECH   74.33
+
+=== 3e. top student =======================================================
+Student(106,Saanvi Gupta,CSE,5,95.0)
+
+=== 4. transformations vs actions =========================================
+map() returned in 2.385 ms -> MapPartitionsRDD (no job launched)
+count() returned 16 in 33.2 ms -> a job ran on the cluster
+
+=== 5. lazy evaluation ====================================================
+after defining 4 transformations, rows touched = 0
+after collect(),               rows touched = 16
+  max in AIDS   = 93.0
+  max in CSE    = 95.0
+  max in ECE    = 91.0
+  max in MECH   = 86.0
+
+=== 6. lineage (toDebugString) ============================================
+(4) ShuffledRDD[18] at reduceByKey at StudentRDD.scala:100 []
+ +-(4) MapPartitionsRDD[17] at map at StudentRDD.scala:99 []
+    |  MapPartitionsRDD[16] at filter at StudentRDD.scala:98 []
+    |  MapPartitionsRDD[15] at map at StudentRDD.scala:97 []
+    |  ParallelCollectionRDD[0] at parallelize at StudentRDD.scala:49 []
+    |      CachedPartitions: 4; MemorySize: 2.2 KiB; DiskSize: 0.0 B
+partitions: 4, dependencies: ShuffleDependency
+
+=== 7. distribution across partitions =====================================
+partition 0 -> 101, 102, 103, 104
+partition 1 -> 105, 106, 107, 108
+partition 2 -> 109, 110, 111, 112
+partition 3 -> 113, 114, 115, 116
+default parallelism = 4, master = local[4]
